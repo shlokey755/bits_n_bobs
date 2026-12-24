@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The bishop’s bait</title>
+<meta name="claude:search" content="A chess game between s755k and strlngg told as a roleplay battle. Each piece is a character that speaks, leaps and fights, drawn in black and white with manga screentone shaders. A white bishop is offered as bait, the black g-pawn takes it, and the queen mates on h5 in six moves. Play, pause or step through all 6 moves.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&display=swap">
+<style>
+[hidden]{display:none!important}
+:root{--bg:#fff;--fg:#111;--mut:#666;accent-color:#111}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121212;--fg:#eee;--mut:#999;accent-color:#eee;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121212;--fg:#eee;--mut:#999;accent-color:#eee;color-scheme:dark}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+.app{box-sizing:border-box;height:100%;min-height:560px;max-width:1100px;margin:auto;display:flex;flex-direction:column;gap:8px;padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px}
+h1{margin:0;font:400 28px/1.15 Bangers,Impact,sans-serif;letter-spacing:.04em}
+header span,.who span{color:var(--mut)}
+#stage{position:relative;flex:1;min-height:220px;border:3px solid var(--fg);overflow:hidden;background:#eee}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+#card{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%) rotate(-3deg);background:#111;color:#f4f4f4;border:3px solid #f4f4f4;outline:3px solid #111;padding:8px 24px;text-align:center;font:400 clamp(26px,7vw,52px)/1.1 Bangers,Impact,sans-serif;letter-spacing:.06em;width:max-content;max-width:80%;pointer-events:none}
+#card small{display:block;font-size:.5em}
+.talk{display:flex;gap:12px;align-items:center;border:3px solid var(--fg);padding:8px 12px}
+#face{width:64px;height:80px;flex:none;background:#eee;border:2px solid var(--fg)}
+.words{min-width:0;flex:1}
+.who{display:flex;flex-wrap:wrap;gap:0 12px;align-items:baseline}
+.who b{font-size:15px}
+.who span{font:12px ui-monospace,monospace;white-space:pre}
+#line{font-size:16px;min-height:2.9em}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#seek{flex:1 1 160px;min-width:0}
+button,select{font:inherit;color:var(--fg);background:var(--bg);border:2px solid var(--fg);border-radius:0;padding:4px 10px;cursor:pointer}
+button[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+button:focus-visible,select:focus-visible{outline:2px dashed var(--fg);outline-offset:2px}
+#play{min-width:80px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <header><h1>The bishop’s bait</h1><span>s755k (white) vs strlngg (black)</span></header>
+  <div id="stage"><canvas id="gl" role="img" aria-label="Animated chess battle"></canvas><div id="card" hidden></div></div>
+  <div class="talk">
+    <canvas id="face" width="128" height="160" aria-hidden="true"></canvas>
+    <div class="words"><div class="who"><b id="name"></b><span id="move"></span><span id="xyz"></span></div><div id="line" aria-hidden="true"></div></div>
+  </div>
+  <div class="row">
+    <button id="restart">Restart</button><button id="prev">Prev</button><button id="play">Play</button><button id="next">Next</button>
+    <input id="seek" type="range" min="0" value="0" aria-label="Move position">
+    <select id="speed" aria-label="Speed"><option value="0.6">Slow</option><option value="1">Normal</option><option value="2" selected>Fast</option><option value="4">Faster</option><option value="8">Blitz</option></select>
+    <button id="cam" aria-pressed="true">Close-ups</button>
+  </div>
+  <div class="sr" aria-live="polite" id="sr"></div>
+</div>
+
+<script>
+const MOVES = "d2d4:d4 g8f6:Nf6 e2e4:e4 b8c6:Nc6 e4e5:e5 f6e4:Ne4 f1b5:Bb5 f7f5:f5 c1h6:Bh6 g7h6:gxh6 d1h5:Qh5#".split(' ').map(s=>s.split(':'));
+// One entry per half-move: [what the mover says, reply from the victim or the checked king]
+const LINES = [
+['Two courts, one board. s755k leads the white side, strlngg the black. It will be a short fight, and it will end with a gift.'],
+['The queen’s pawn takes the centre.'],
+['A knight hops out to meet it.'],
+['The king’s pawn joins. The centre is ours!'],
+['The other knight guards the middle.'],
+['The pawn charges! Knight, move away!'],
+['I jump to e4. Come and get me.'],
+['The bishop steps out, eyes on the knight on c6.'],
+['I’ll guard my knight with a pawn. What could go wrong?'],
+['A gift! Take it, pawn. Take it!'],
+['The pawn takes the bishop. Free piece!','Take it. Now nobody can block on g6.'],
+['The queen takes the open road. Checkmate!','My own men box me in, and the guard that could block just left.']
+];
+const EPILOGUE = 'Checkmate in six moves. The bishop was only bait: it pulled the g-pawn away, and the queen came down the open road onto a king boxed in by his own men. s755k wins.';
+const OPENING=['Act I','A quick start'];
+const ACTS = {9:['Act II','The bait'],10:['Act III','The open road']};
+const CAGES={"8":[[51,-2],[59,-2],[52,-2],[53,-1],[61,-2]],"9":[[51,-2],[59,-2],[52,-2],[53,-1],[61,-2]],"10":[[51,-2],[59,-2],[52,-2],[53,-1],[61,-2]],"11":[[51,-2],[59,-2],[52,-2],[53,39],[61,-2]]};   // ply -> [square next to the mated king, covering piece | -1 free | -2 own piece]
+const N = MOVES.length, $ = id=>document.getElementById(id);
+const LOSER_WHITE = N%2===0, RESULT = LOSER_WHITE?'0-1':'1-0';   // the game ends in mate, so the last mover won
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2, mix=(a,b,t)=>a+(b-a)*t;
+
+/* ---------- game states ---------- */
+const sq=s=>(s.charCodeAt(0)-97)+8*(s[1]-1), at=i=>({x:i%8-3.5,y:0,z:3.5-(i>>3)});
+const pieces=[];
+[...'RNBQKBNR'].forEach((t,f)=>pieces.push({type:t,white:true,at:f},{type:'P',white:true,at:8+f},{type:'P',white:false,at:48+f},{type:t,white:false,at:56+f}));
+const PROMO={};
+const states=[pieces.map(p=>p.at)];
+for(const [uci] of MOVES){
+  const st=states.at(-1).slice(), a=sq(uci.slice(0,2)), b=sq(uci.slice(2,4)), m=st.indexOf(a), v=st.indexOf(b);
+  if(v>=0) st[v]=-1;
+  st[m]=b;
+  if(pieces[m].type==='K'&&Math.abs(b-a)===2) st[st.indexOf(b>a?a+3:a-4)]=(a+b)/2;
+  if(uci.length>4) PROMO[m]={from:states.length,type:uci[4].toUpperCase()};
+  states.push(st);
+}
+const kindOf=(i,k)=>{const r=PROMO[i]; return r&&k>=r.from?r.type:pieces[i].type;};   // piece type at state k, after any promotion
+const ROLE={P:'pawn',N:'knight',B:'bishop',R:'rook',Q:'queen',K:'king'};
+const NAMES={w2:'The Bait Bishop',w3:'The Flying Queen',w4:'The Calm King',w5:'The Watching Bishop',w11:'The Queen’s Pawn',w12:'The King’s Pawn',b53:'The Careless Pawn',b54:'The Greedy Pawn',b57:'The Guard Knight',b59:'The Silent Queen',b60:'The Boxed King',b61:'The Shut-in Bishop',b62:'The Jumping Knight'};
+const nameOf=p=>NAMES[(p.white?'w':'b')+p.at]||`${p.white?'White':'Black'} ${p.type==='P'?'abcdefgh'[p.at%8]+'-pawn':ROLE[p.type]}`;
+const kingOf=white=>pieces.findIndex(p=>p.type==='K'&&p.white===white);
+
+/* ---------- characters ---------- */
+function ink(g,white,fill){
+  if(!white){g.lineWidth=.1; g.strokeStyle='#eee'; g.stroke();}
+  g.fillStyle=fill; g.fill(); g.lineWidth=.04; g.strokeStyle='#000'; g.stroke();
+}
+function shape(g,white,fill,d){const p=new Path2D(d); if(!white){g.lineWidth=.1; g.strokeStyle='#eee'; g.stroke(p);} g.fillStyle=fill; g.fill(p); g.lineWidth=.04; g.strokeStyle='#000'; g.stroke(p);}
+function disc(g,white,fill,x,y,r){g.beginPath(); g.arc(x,y,r,0,7); ink(g,white,fill);}
+function stroke(g,color,w,pts){g.beginPath(); pts.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p)); g.strokeStyle=color; g.lineWidth=w; g.stroke();}
+function face(g,x,y,gap,mood,color,blink){
+  const eyes=gap?[-gap,gap]:[0];
+  for(const dx of eyes){
+    const ex=x+dx, s=Math.sign(dx)||1;
+    if(mood==='ko'){stroke(g,color,.03,[[ex-.04,y-.04],[ex+.04,y+.04]]); stroke(g,color,.03,[[ex+.04,y-.04],[ex-.04,y+.04]]);}
+    else if(mood==='happy') stroke(g,color,.032,[[ex-.045,y+.02],[ex,y-.03],[ex+.045,y+.02]]);
+    else if(mood==='scared'){g.beginPath(); g.arc(ex,y,.055,0,7); g.fillStyle='#fff'; g.fill(); g.lineWidth=.02; g.strokeStyle='#000'; g.stroke(); g.beginPath(); g.arc(ex,y,.018,0,7); g.fillStyle='#000'; g.fill();}
+    else if(blink) stroke(g,color,.025,[[ex-.035,y],[ex+.035,y]]);
+    else{g.beginPath(); g.arc(ex,y,.033,0,7); g.fillStyle=color; g.fill();}
+    if(mood==='angry') stroke(g,color,.035,[[ex+s*.06,y-.11],[ex-s*.04,y-.055]]);
+  }
+  if(!gap) return;
+  if(mood==='happy') stroke(g,color,.025,[[x-.05,y+.09],[x,y+.125],[x+.05,y+.09]]);
+  else if(mood==='scared'){g.beginPath(); g.ellipse(x,y+.11,.03,.04,0,0,7); g.fillStyle=color; g.fill();}
+  else stroke(g,color,.025,[[x-.035,y+.1],[x+.035,y+(mood==='angry'?.085:.1)]]);
+}
+function puppet(g,p,mood,blink){
+  const w=p.white, F=w?'#fff':'#141414', D=w?'#141414':'#fff', M=w?'#a8a8a8':'#555';
+  g.lineJoin=g.lineCap='round';
+  switch(p.type){
+  case 'P':
+    stroke(g,'#000',.06,[[.28,-.02],[.28,-.62]]); shape(g,w,M,'M.28 -.78L.34 -.6L.22 -.6Z');
+    shape(g,w,F,'M-.25 0Q-.2 -.38 -.1 -.43L.1 -.43Q.2 -.38 .25 0Z');
+    disc(g,w,F,0,-.6,.2); face(g,0,-.57,.075,mood,D,blink);
+    shape(g,w,M,'M-.23 -.65Q-.2 -.9 0 -.9Q.2 -.9 .23 -.65Z'); stroke(g,'#000',.05,[[0,-.9],[0,-1.0]]);
+    break;
+  case 'R':
+    shape(g,w,F,'M-.32 0L-.27 -.76L.27 -.76L.32 0Z');
+    shape(g,w,F,'M-.36 -.74V-1.08H-.22V-.95H-.07V-1.08H.07V-.95H.22V-1.08H.36V-.74Z');
+    for(const [x,y,l] of [[-.25,-.62,.16],[.09,-.3,.18],[-.22,-.2,.16],[.1,-.68,.14]]) stroke(g,M,.025,[[x,y],[x+l,y]]);
+    face(g,0,-.5,.11,mood,D,blink);
+    break;
+  case 'N': {
+    g.save(); g.scale(w?1:-1,1);
+    shape(g,w,M,'M-.16 -1.05L-.36 -.98L-.22 -.9L-.4 -.76L-.24 -.72L-.38 -.54L-.18 -.52Z');
+    shape(g,w,F,'M-.2 -.38Q-.34 -.86 -.08 -1.08L-.05 -1.32L.09 -1.12Q.26 -1.05 .43 -.83Q.48 -.66 .32 -.63L.1 -.74Q.02 -.6 .19 -.38Z');
+    face(g,.1,-.92,0,mood,D,blink); disc(g,true,D,.36,-.74,.018);
+    shape(g,w,F,'M-.29 0L-.2 -.42L.2 -.42L.29 0Z'); stroke(g,M,.05,[[-.2,-.28],[.2,-.28]]);
+    g.restore(); break; }
+  case 'B':
+    stroke(g,'#000',.065,[[.34,0],[.34,-1.05]]); g.beginPath(); g.arc(.27,-1.08,.08,0,-4.2,true); g.strokeStyle='#000'; g.lineWidth=.06; g.stroke();
+    shape(g,w,F,'M-.31 0Q-.15 -.4 -.12 -.68L.12 -.68Q.15 -.4 .31 0Z'); stroke(g,M,.07,[[-.08,-.62],[.14,-.06]]);
+    disc(g,w,F,0,-.8,.18); face(g,0,-.79,.068,mood,D,blink);
+    shape(g,w,F,'M-.19 -.89Q-.23 -1.15 0 -1.38Q.23 -1.15 .19 -.89Z'); stroke(g,D,.035,[[-.04,-1.22],[.06,-1.05]]);
+    break;
+  case 'Q':
+    stroke(g,'#000',.075,[[.36,-.08],[.36,-.98]]); stroke(g,'#000',.06,[[.27,-.3],[.45,-.3]]);
+    shape(g,w,M,'M-.24 -.6Q-.34 -1.16 0 -1.12Q.34 -1.16 .24 -.6Z');
+    shape(g,w,F,'M-.39 0Q-.12 -.24 -.11 -.68L.11 -.68Q.12 -.24 .39 0Q.2 -.08 0 0Q-.2 -.08 -.39 0Z'); stroke(g,D,.03,[[-.12,-.45],[.12,-.45]]);
+    disc(g,w,F,0,-.87,.175); face(g,0,-.86,.068,mood,D,blink);
+    shape(g,w,F,'M-.19 -.99L-.25 -1.3L-.11 -1.13L0 -1.36L.11 -1.13L.25 -1.3L.19 -.99Z');
+    for(const [x,y] of [[-.25,-1.32],[0,-1.39],[.25,-1.32]]) disc(g,w,F,x,y,.04);
+    break;
+  case 'K':
+    shape(g,w,M,'M-.44 0L-.25 -.8L.25 -.8L.44 0Z');
+    shape(g,w,F,'M-.24 0L-.17 -.8L.17 -.8L.24 0Z'); stroke(g,D,.05,[[-.2,-.34],[.2,-.34]]);
+    disc(g,w,F,0,-.98,.21); face(g,0,-1.0,.08,mood,D,blink);
+    shape(g,w,M,'M-.19 -.93Q-.14 -.56 0 -.54Q.14 -.56 .19 -.93Q.08 -.84 0 -.9Q-.08 -.84 -.19 -.93Z');
+    shape(g,w,F,'M-.23 -1.13L-.27 -1.4L-.12 -1.27L0 -1.43L.12 -1.27L.27 -1.4L.23 -1.13Z');
+    stroke(g,'#000',.11,[[0,-1.42],[0,-1.66]]); stroke(g,'#000',.11,[[-.09,-1.57],[.09,-1.57]]);
+    stroke(g,'#fff',.045,[[0,-1.42],[0,-1.66]]); stroke(g,'#fff',.045,[[-.09,-1.57],[.09,-1.57]]);
+    break;
+  }
+  if(mood==='scared') shape(g,true,'#fff','M.27 -1.05Q.36 -.92 .3 -.88Q.2 -.87 .22 -.95Z');
+}
+
+/* ---------- stage and projection ---------- */
+const stage=$('stage'), glc=$('gl'), scene=document.createElement('canvas'), g=scene.getContext('2d');
+let W=1,H=1,dpr=1,F=1,ox=0,oy=0;
+const DIST=17; let SN, CS;
+const raw=(x,y,z)=>{const d=DIST-(y*SN+z*CS); return [x/d,-(y*CS-z*SN)/d,1/d,d];};
+function proj(x,y,z){const [u,v,s,d]=raw(x,y,z); return {x:ox+F*u,y:oy+F*v,s:F*s,d};}
+function fit(){
+  const tilt=W<H*1.1?.98:.76; SN=Math.sin(tilt); CS=Math.cos(tilt);   // look down more on tall screens
+  const pts=[[-4.5,-.35,4.5],[4.5,-.35,4.5],[-4.5,0,-4.5],[4.5,0,-4.5],[-3.5,1.9,-3.5],[3.5,1.9,-3.5]].map(p=>raw(...p));
+  const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  F=Math.min(W*.97/(x1-x0),H*.95/(y1-y0)); ox=W/2-F*(x0+x1)/2; oy=H/2-F*(y0+y1)/2;
+}
+function quad(pts,fill){g.beginPath(); pts.forEach((p,i)=>{const q=proj(...p); i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y);}); g.closePath(); g.fillStyle=fill; g.fill();}
+
+/* ---------- shader ---------- */
+const gl=glc.getContext('webgl'), flat=gl?null:glc.getContext('2d'), U={};
+if(gl){
+  const prog=gl.createProgram();
+  const shader=(type,src)=>{const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s); if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); gl.attachShader(prog,s);};
+  shader(gl.VERTEX_SHADER,'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}');
+  shader(gl.FRAGMENT_SHADER,`
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D uTex; uniform vec2 uRes,uImpact,uFocus;
+uniform float uTime,uCell,uShock,uFlash,uSpot,uCheck,uBoil;
+varying vec2 v;
+float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*noise(p);p*=2.;a*=.5;}return s;}
+void main(){
+  vec2 asp=vec2(uRes.x/uRes.y,1.), uv=v;
+  float frame=mod(floor(uTime*8.),64.);                      // hand-drawn line boil at 8 fps
+  uv+=(vec2(noise(v*80.+frame*7.),noise(v*80.+frame*13.))-.5)*.0024*uBoil;
+  vec2 d=(v-uImpact)*asp; float r=length(d);
+  if(uShock>=0.){                                            // shockwave bends the page
+    float ring=exp(-pow((r-uShock*.8)*16.,2.));
+    uv-=d/(r+.0001)/asp*ring*.045*(1.-uShock);
+  }
+  vec4 c=texture2D(uTex,uv);
+  vec2 q=v*asp*2.6;                                          // drifting ink smoke behind the board
+  float smoke=fbm(q+vec2(uTime*.07,-uTime*.03)+fbm(q*1.4-uTime*.05));
+  float lum=mix(.97-smoothstep(.38,.82,smoke)*.55,c.r,c.a);
+  lum*=1.-uSpot*smoothstep(.24,.7,length((v-uFocus)*asp))*.6;   // spotlight on a fight
+  float beat=pow(abs(sin(uTime*3.6)),8.);                       // heartbeat while a king is in check
+  lum*=1.-uCheck*smoothstep(.36-.07*beat,.72,length((v-.5)*vec2(1.1,1.)))*.85;
+  if(uFlash>0.){                                              // impact frame: speed lines, then negative
+    float line=step(.7,hash(vec2(floor(atan(d.y,d.x)*42.),mod(floor(uTime*20.),32.))));
+    lum=mix(lum,0.,line*smoothstep(.14,.5,r)*uFlash);
+    if(uFlash>.75) lum=1.-lum;
+  }
+  vec2 cell=mat2(.707,-.707,.707,.707)*gl_FragCoord.xy/uCell;   // manga screentone
+  float dist=length(fract(cell)-.5), rad=sqrt(clamp(1.-lum,0.,1.))*.66;
+  float tone=smoothstep(rad-.12,rad+.12,dist);
+  tone=mix(tone,1.,smoothstep(.8,.92,lum));
+  tone=mix(0.,tone,smoothstep(.12,.26,lum));
+  gl_FragColor=vec4(vec3(mix(.07,.95,tone)+(hash(gl_FragCoord.xy+fract(uTime))-.5)*.06),1.);
+}`);
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const loc=gl.getAttribLocation(prog,'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  for(const n of ['uRes','uImpact','uFocus','uTime','uCell','uShock','uFlash','uSpot','uCheck','uBoil']) U[n]=gl.getUniformLocation(prog,n);
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  for(const [k,v] of [['MIN_FILTER','LINEAR'],['MAG_FILTER','LINEAR'],['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE']]) gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_'+k],gl[v]);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+}
+
+/* ---------- story engine ---------- */
+let ply=0, tr=null, playing=false, hold=0, time=0, epilogue=false;
+let restT=0;   // seconds since the board came to rest
+let shock=-1, flash=0, shake=0, spot=0, check=0, cardT=0, typed=0, full='';
+let impact={x:0,y:0}, sfx=null, bits=[];
+const cam={x:0,y:0,z:1}; let closeups=true;
+
+function say(i,text,mood){
+  full=text; typed=0; $('line').textContent=''; $('sr').textContent=text;
+  const kind=i===null?null:kindOf(i,tr?(tr.hit?tr.k+1:tr.k):ply);
+  $('name').textContent=i===null?'Narrator':kind!==pieces[i].type?'The New '+ROLE[kind][0].toUpperCase()+ROLE[kind].slice(1):nameOf(pieces[i]);
+  const f=$('face').getContext('2d'); f.setTransform(1,0,0,1,0,0); f.clearRect(0,0,128,160);
+  f.setTransform(90,0,0,90,64,150);
+  puppet(f,i===null?pieces[kingOf(false)]:{...pieces[i],type:kind},mood||'happy',false);
+}
+function card(title,sub,seconds){
+  const c=$('card'); c.textContent=title;
+  if(sub){const s=document.createElement('small'); s.textContent=sub; c.appendChild(s);}
+  c.hidden=false; cardT=seconds;
+}
+// who moves and who falls between ply k and k+1
+function beat(k){
+  const [uci,san]=MOVES[k], a=states[k], b=states[k+1];
+  const mover=a.indexOf(sq(uci.slice(0,2))), victim=a.indexOf(sq(uci.slice(2,4)));
+  const rook=pieces.findIndex((p,i)=>i!==mover&&a[i]>=0&&b[i]>=0&&a[i]!==b[i]);
+  return {k,san,mover,victim,rook,check:/[+#]$/.test(san),mate:san.endsWith('#'),promo:uci.length>4,from:at(a[mover]),to:at(b[mover])};
+}
+const label=i=>i?`${Math.ceil(i/2)}${i%2?'.':'…'} ${MOVES[i-1][1]}`:'Prologue';
+function ui(){
+  const shown=tr?tr.k+1:ply;
+  $('seek').value=shown; $('move').textContent=label(shown);
+  $('play').textContent=playing?'Pause':ply===N&&!tr?'Replay':'Play';
+}
+function jump(k){
+  ply=clamp(k,0,N); tr=null; restT=0; sfx=null; bits=[]; shock=-1; flash=shake=0; hold=1; epilogue=false; $('card').hidden=true; cardT=0;
+  if(!ply) say(null,LINES[0][0]);
+  else{const b=beat(ply-1); say(b.mover,LINES[ply][0],b.victim>=0?'angry':'calm');}
+  typed=full.length; $('line').textContent=full; ui();
+}
+function start(){
+  if(ply>=N) return;
+  const b=beat(ply), take=b.victim>=0;
+  tr={...b,t:0,lead:.4,land:.4+1.5,end:.4+1.5+(take?.8:.25),hit:false};
+  sfx=null; bits=[]; $('card').hidden=true; cardT=0;
+  if(ACTS[ply+1]) card(ACTS[ply+1][0],ACTS[ply+1][1],1.6);
+  say(b.mover,LINES[ply+1][0],take?'angry':'calm'); ui();
+}
+function burst(pos,n,color,power,size){
+  for(let i=0;i<n;i++){const a=Math.random()*6.28, s=(.3+Math.random())*power;
+    bits.push({x:pos.x,y:.15,z:pos.z,vx:Math.cos(a)*s,vy:Math.random()*power*1.4,vz:Math.sin(a)*s,life:1,r:size*(.4+Math.random()),color});}
+}
+function land(){
+  tr.hit=true;
+  const reply=LINES[tr.k+1][1], take=tr.victim>=0;
+  if(take){
+    if(!calm){shock=0; flash=1; shake=1;}
+    impact=tr.to; burst(tr.to,26,'#000',2.6,.09);
+    const sw={P:['POKE!','JAB!'],N:['CRUNCH!','CLOP!'],B:['ZAP!','SNAP!'],R:['SMASH!','THUD!'],Q:['SLASH!','WHAM!','CHOMP!'],K:['BONK!']}[kindOf(tr.mover,tr.k)];
+    sfx={text:sw[tr.k%sw.length],pos:tr.to,t:0};
+    if(reply) say(tr.mate?kingOf(LOSER_WHITE):tr.victim,reply,tr.mate?'scared':'ko');
+  }else{
+    burst(tr.to,9,'#999',1,.07);
+    if(tr.promo){if(!calm){shock=0; flash=.6;} impact=tr.to; burst(tr.to,28,'#000',2.4,.09); sfx={text:'QUEEN!',pos:tr.to,t:0};}
+    if(reply) say(kingOf(!pieces[tr.mover].white),reply,'scared');
+  }
+  if(tr.mate) card('CHECKMATE',RESULT,2.2);
+}
+// x, y, z of a leaping piece: up on y, across on x, then on z, slam down on y
+function leap(a,b,u,h){
+  const pts=[[a.x,0,a.z],[a.x,h,a.z],[b.x,h,a.z],[b.x,h,b.z],[b.x,0,b.z]];
+  const legs=pts.slice(1).map((p,i)=>({a:pts[i],b:p,len:Math.hypot(p[0]-pts[i][0],p[1]-pts[i][1],p[2]-pts[i][2])})).filter(l=>l.len>1e-6);
+  const w=legs.map(l=>Math.sqrt(l.len)+.15); let d=u*w.reduce((s,x)=>s+x,0), i=0;
+  while(i<w.length-1&&d>w[i]) d-=w[i++];
+  const t=clamp(d/w[i]), e=i===legs.length-1?t*t:ease(t), l=legs[i];
+  return {x:mix(l.a[0],l.b[0],e),y:mix(l.a[1],l.b[1],e),z:mix(l.a[2],l.b[2],e)};
+}
+function actors(){
+  const list=[], k=tr?tr.k:ply, st=states[k], done=!tr&&ply>0, last=done?beat(ply-1):null;
+  const over=!tr&&ply===N;
+  pieces.forEach((p,i)=>{
+    if(st[i]<0) return;
+    let pos=at(st[i]), mood='calm', rot=0, fade=1, squash=1+(calm?0:Math.sin(time*2.4+i*1.7)*.018);
+    if(tr){
+      const u=clamp((tr.t-tr.lead)/(tr.land-tr.lead)), take=tr.victim>=0;
+      if(i===tr.mover){
+        pos=leap(tr.from,tr.to,u,take?2:1.3); mood=take?'angry':'happy';
+        if(tr.t<tr.lead) pos.y=Math.abs(Math.sin(tr.t/tr.lead*Math.PI*2))*.18;
+        if(tr.hit) squash=1-.25*Math.max(0,1-(tr.t-tr.land)*5);
+      }else if(i===tr.rook){
+        pos=leap(at(states[k][i]),at(states[k+1][i]),clamp(u*2-1),2.1); mood='happy';
+      }else if(i===tr.victim){
+        mood=tr.hit?'ko':'scared';
+        if(tr.hit){
+          const s=tr.t-tr.land, dx=Math.sign(tr.to.x-tr.from.x)||(tr.to.x<0?-1:1), dz=Math.sign(tr.to.z-tr.from.z);
+          pos={x:pos.x+dx*s*5,y:s*7-s*s*7,z:pos.z+dz*s*3}; rot=dx*s*11; fade=clamp((.8-s)*3);
+        }else pos.x+=calm?0:Math.sin(time*40)*.025*u;
+      }else if(tr.hit&&tr.check&&i===kingOf(k%2===1)) mood='scared';
+    }else if(last){
+      if(last.check&&i===kingOf(ply%2===0)) mood=last.mate?'ko':'scared';
+      if(over){
+        if(p.white!==LOSER_WHITE) mood='happy';
+        else if(p.type!=='K') mood='scared';
+        else rot=1.3;
+      }
+    }
+    const kd=kindOf(i,tr?(tr.hit?tr.k+1:tr.k):ply);
+    list.push({p:kd===p.type?p:{...p,type:kd},i,pos,mood,rot,fade,squash});
+  });
+  return list;
+}
+
+/* ---------- drawing ---------- */
+function draw(dt){
+  g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const list=actors();
+  // camera: lean in on the action
+  let tx=W/2, ty=H/2, tz=1, focus=null;
+  if(tr){
+    const u=clamp((tr.t-tr.lead)/(tr.land-tr.lead));
+    focus={x:mix(tr.from.x,tr.to.x,ease(u)),z:mix(tr.from.z,tr.to.z,ease(u))};
+    if(closeups){const q=proj(focus.x,.8,focus.z); tx=q.x; ty=q.y; tz=tr.mate?1.9:tr.victim>=0?1.6:1.25;}
+  }else if(ply===N){
+    focus=at(states[N][kingOf(LOSER_WHITE)]);
+    if(closeups){const q=proj(focus.x-(focus.x>2?1:0),.6,focus.z); tx=q.x; ty=q.y; tz=CAGES[N]?1.25:1.55;}
+  }
+  const k=calm?1:1-Math.exp(-dt*4);
+  cam.z=mix(cam.z,tz,k);
+  const mx=W/2*(1-1/cam.z), my=H/2*(1-1/cam.z);
+  cam.x=clamp(mix(cam.x,tx,k),W/2-mx,W/2+mx); cam.y=clamp(mix(cam.y,ty,k),H/2-my,H/2+my);
+  g.translate(W/2+Math.sin(time*83)*shake*7,H/2+Math.cos(time*71)*shake*7); g.scale(cam.z,cam.z); g.translate(-cam.x,-cam.y);
+
+  quad([[-4.5,0,4.5],[4.5,0,4.5],[4.5,-.35,4.5],[-4.5,-.35,4.5]],'#000');
+  quad([[-4.5,0,-4.5],[4.5,0,-4.5],[4.5,0,4.5],[-4.5,0,4.5]],'#222');
+  for(let i=0;i<64;i++){const p=at(i);
+    quad([[p.x-.5,0,p.z-.5],[p.x+.5,0,p.z-.5],[p.x+.5,0,p.z+.5],[p.x-.5,0,p.z+.5]],((i%8)+(i>>3))%2?'#f4f4f4':'#a2a2a2');}
+  g.textAlign='center'; g.textBaseline='middle'; g.fillStyle='#fff';
+  for(let i=0;i<8;i++){
+    let q=proj(i-3.5,0,4.26); g.font=`600 ${q.s*.3}px system-ui`; g.fillText('abcdefgh'[i],q.x,q.y);
+    q=proj(-4.26,0,3.5-i); g.font=`600 ${q.s*.3}px system-ui`; g.fillText(i+1,q.x,q.y);
+  }
+  const marks=tr?[tr.from,tr.to]:ply?[beat(ply-1).from,beat(ply-1).to]:[];
+  marks.forEach((m,i)=>{
+    g.beginPath(); [[-.42,-.42],[.42,-.42],[.42,.42],[-.42,.42]].forEach(([a,b],j)=>{const q=proj(m.x+a,0,m.z+b); j?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y);});
+    g.closePath(); g.setLineDash(i?[]:[6,5]); g.lineWidth=3; g.strokeStyle='#000'; g.stroke(); g.setLineDash([]);
+  });
+  const cg=!tr&&CAGES[ply];                 // the net: a cross on each square next to the black king that white covers, a ring on each free one
+  if(cg){
+    const kp=at(states[ply][kingOf(LOSER_WHITE)]);
+    g.save(); g.globalAlpha=clamp(restT*1.6); g.lineCap='round'; g.strokeStyle='#000';
+    for(const [cell,by] of cg){
+      const c=at(cell), q=proj(c.x,0,c.z), empty=!states[ply].includes(cell);
+      if(by===-1&&empty){g.beginPath(); g.ellipse(q.x,q.y,q.s*.22,q.s*.22*SN,0,0,7); g.lineWidth=4; g.stroke();}
+      if(by===-2){                                // his own piece blocks the square: a solid box
+        const p=[[-.4,-.4],[.4,-.4],[.4,.4],[-.4,.4]].map(([u,v])=>proj(c.x+u,0,c.z+v));
+        g.beginPath(); p.forEach((w,j)=>j?g.lineTo(w.x,w.y):g.moveTo(w.x,w.y)); g.closePath(); g.lineWidth=4; g.stroke(); continue;
+      }
+      if(by<0) continue;
+      const a=at(by), r=proj(a.x,0,a.z);
+      g.beginPath(); g.moveTo(r.x,r.y); g.lineTo(q.x,q.y); g.setLineDash([7,6]); g.lineWidth=2.5; g.stroke(); g.setLineDash([]);
+      if(empty){const w=q.s*.17; g.beginPath(); g.moveTo(q.x-w,q.y-w*SN); g.lineTo(q.x+w,q.y+w*SN); g.moveTo(q.x+w,q.y-w*SN); g.lineTo(q.x-w,q.y+w*SN); g.lineWidth=5; g.stroke();}
+    }
+    const k=proj(kp.x,0,kp.z); g.beginPath(); g.ellipse(k.x,k.y,k.s*1.55,k.s*1.55*SN,0,0,7); g.setLineDash([10,8]); g.lineWidth=3; g.stroke(); g.setLineDash([]);
+    g.restore();
+  }
+  // shadows stay on the board while pieces leave it
+  for(const a of list){
+    if(Math.abs(a.pos.x)>4.5||Math.abs(a.pos.z)>4.5) continue;
+    const q=proj(a.pos.x,0,a.pos.z), s=q.s*(1-clamp(a.pos.y/6));
+    g.beginPath(); g.ellipse(q.x,q.y,s*.36,s*.13,0,0,7); g.fillStyle=`rgba(0,0,0,${.45*a.fade})`; g.fill();
+  }
+  const depth=a=>proj(a.pos.x,0,a.pos.z).d-(a.rot&&a.mood==='ko'&&!tr?3:0);   // the fallen king is drawn on top
+  list.sort((a,b)=>depth(b)-depth(a));
+  for(const a of list){
+    const q=proj(a.pos.x,a.pos.y,a.pos.z);
+    g.save(); g.globalAlpha=a.fade; g.translate(q.x,q.y); g.scale(q.s*.86,q.s*.86);
+    if(a.rot){g.translate(0,-.5*(a.mood==='ko'&&!tr?.3:1)); g.rotate(a.rot); g.translate(0,.5);}
+    g.scale(2-a.squash,a.squash);
+    puppet(g,a.p,a.mood,(time+a.i*.73)%4.2<.12);
+    g.restore();
+    if(a.mood==='scared'&&a.p.type==='K'){
+      g.font=`${q.s*.9}px Bangers,Impact,sans-serif`; g.lineWidth=q.s*.12; g.strokeStyle='#000'; g.fillStyle='#fff';
+      g.strokeText('!',q.x+q.s*.5,q.y-q.s*1.2); g.fillText('!',q.x+q.s*.5,q.y-q.s*1.2);
+    }
+  }
+  for(const b of bits){
+    b.life-=dt*1.4; b.vy-=dt*6; b.x+=b.vx*dt; b.z+=b.vz*dt; b.y=Math.max(0,b.y+b.vy*dt);
+    if(b.life>0){const q=proj(b.x,b.y,b.z); g.beginPath(); g.arc(q.x,q.y,q.s*b.r*b.life,0,7); g.fillStyle=b.color; g.fill();}
+  }
+  bits=bits.filter(b=>b.life>0);
+  if(sfx){
+    sfx.t+=dt;
+    const q=proj(sfx.pos.x,2,sfx.pos.z), s=q.s*(.6+.5*ease(clamp(sfx.t*7)));
+    g.save(); g.translate(q.x,q.y); g.rotate(-.18); g.font=`${s}px Bangers,Impact,sans-serif`;
+    g.lineJoin='round'; g.lineWidth=s*.22; g.strokeStyle='#000'; g.strokeText(sfx.text,0,0); g.fillStyle='#fff'; g.fillText(sfx.text,0,0);
+    g.restore(); if(sfx.t>.85) sfx=null;
+  }
+  const toUV=p=>{const q=proj(p.x,.6,p.z); return [((q.x-cam.x)*cam.z+W/2)/W,1-((q.y-cam.y)*cam.z+H/2)/H];};
+  return {focus:focus?toUV(focus):[.5,.5],impact:toUV(impact)};
+}
+function paint(info){
+  if(!gl){flat.fillStyle='#eee'; flat.fillRect(0,0,glc.width,glc.height); flat.drawImage(scene,0,0); return;}
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,scene);
+  gl.uniform2f(U.uRes,glc.width,glc.height); gl.uniform2fv(U.uImpact,info.impact); gl.uniform2fv(U.uFocus,info.focus);
+  gl.uniform1f(U.uTime,time%600); gl.uniform1f(U.uCell,3.2*dpr); gl.uniform1f(U.uShock,shock); gl.uniform1f(U.uFlash,flash);
+  gl.uniform1f(U.uSpot,spot); gl.uniform1f(U.uCheck,check); gl.uniform1f(U.uBoil,calm?0:1);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+
+/* ---------- controls and loop ---------- */
+$('seek').max=N;
+function toggle(){
+  playing=!playing;
+  if(playing&&ply===N&&!tr) jump(0);
+  hold=Math.min(hold,.3); ui();
+}
+function next(){if(tr){ply=tr.k+1; tr=null;} playing=false; start(); ui();}
+function prev(){playing=false; jump((tr?tr.k+1:ply)-1);}
+$('play').onclick=toggle; $('next').onclick=next; $('prev').onclick=prev;
+$('restart').onclick=()=>{playing=true; jump(0); card(...OPENING,1.5); hold=1.8; ui();};
+$('seek').oninput=e=>{playing=false; jump(+e.target.value);};
+$('cam').onclick=e=>{closeups=!closeups; e.currentTarget.setAttribute('aria-pressed',closeups);};
+addEventListener('keydown',e=>{
+  if(['INPUT','SELECT'].includes(e.target.tagName)) return;
+  if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault(); toggle();}
+  if(e.key==='ArrowRight') next();
+  if(e.key==='ArrowLeft') prev();
+});
+new ResizeObserver(()=>{
+  W=stage.clientWidth||1; H=stage.clientHeight||1; dpr=Math.min(devicePixelRatio||1,1.75);
+  scene.width=glc.width=Math.round(W*dpr); scene.height=glc.height=Math.round(H*dpr);
+  if(gl) gl.viewport(0,0,glc.width,glc.height);
+  fit(); cam.x=W/2; cam.y=H/2;
+}).observe(stage);
+
+jump(0);
+if(!calm){playing=true; hold=4; card(...OPENING,2.4); ui();}
+let prevT=performance.now();
+const num=v=>(v<-.005?'−':' ')+Math.abs(v).toFixed(1);
+function frame(now){
+  const dt=Math.min(.05,Math.max(0,(now-prevT)/1000)), speed=+$('speed').value, sdt=dt*speed; prevT=now; time+=dt;
+  if(typed<full.length){typed+=sdt*48; $('line').textContent=full.slice(0,Math.ceil(typed));}
+  if(tr){
+    tr.t+=sdt;
+    if(!tr.hit&&tr.t>=tr.land) land();
+    if(tr.t>=tr.end){
+      const reply=LINES[tr.k+1][1];
+      hold=1+(reply?reply.length*.035:0)+(tr.mate?2:0); ply=tr.k+1; tr=null; ui();
+    }
+  }else if(playing){
+    hold-=sdt;
+    if(hold<=0){
+      if(ply<N) start();
+      else{ if(!epilogue){say(null,EPILOGUE); epilogue=true;} playing=false; ui(); }
+    }
+  }
+  if(cardT>0&&(cardT-=dt)<=0) $('card').hidden=true;
+  if(shock>=0&&(shock+=dt*1.5)>1) shock=-1;
+  flash=Math.max(0,flash-dt*3); shake=Math.max(0,shake-dt*3);
+  const last=!tr&&ply?MOVES[ply-1][1]:'';
+  const inCheck=tr?tr.hit&&tr.check&&!tr.mate:last.endsWith('+');
+  check=mix(check,inCheck?.8:0,1-Math.exp(-dt*5));
+  spot=mix(spot,(tr&&tr.victim>=0)?1:(!tr&&ply===N)?.6:0,1-Math.exp(-dt*5));
+  restT=tr?0:restT+dt;
+  paint(draw(dt));
+  let text='';
+  if(tr){const u=clamp((tr.t-tr.lead)/(tr.land-tr.lead)), p=leap(tr.from,tr.to,u,tr.victim>=0?2:1.3); text=`x ${num(p.x)}  y ${num(p.y)}  z ${num(p.z)}`;}
+  if(!tr&&CAGES[ply]) text='escape squares '+CAGES[ply].filter(c=>c[1]===-1).length;
+  if($('xyz').textContent!==text) $('xyz').textContent=text;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
